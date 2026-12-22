@@ -1,0 +1,571 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-quick-phrases',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+    const { useEffect, useRef, useState, useSyncExternalStore } = React;
+
+    const STATE_ROUTE = '/quick-phrases/state';
+    const SUGGESTIONS_ROUTE = '/quick-phrases/suggestions';
+    const PHRASES_ROUTE = '/quick-phrases/phrases';
+    const DELETE_ROUTE = '/quick-phrases/phrases/delete';
+    const MAX_PHRASE_LENGTH = 2000;
+
+    const MESSAGES = {
+      zh: {
+        trigger: '短语',
+        dialogLabel: '快捷短语',
+        saveCurrent: '存为短语',
+        saveCurrentAria: '把当前输入存为短语',
+        savedSection: '我的短语',
+        suggestedSection: '常用说法',
+        empty: '暂无短语',
+        loading: '正在读取…',
+        mining: '正在整理…',
+        remove: '删除',
+        add: '保存',
+        saved: '已保存',
+        removed: '已删除',
+        busy: '输入框正忙，请稍后再试',
+        loadFailed: '读取失败',
+        saveFailed: '保存失败',
+        deleteFailed: '删除失败',
+        tooLong: '短语太长（最多 2000 字）',
+      },
+      en: {
+        trigger: 'Phrases',
+        dialogLabel: 'Quick phrases',
+        saveCurrent: 'Save phrase',
+        saveCurrentAria: 'Save the current input as a phrase',
+        savedSection: 'My phrases',
+        suggestedSection: 'Frequently used',
+        empty: 'No phrases yet',
+        loading: 'Loading…',
+        mining: 'Scanning history…',
+        remove: 'Remove',
+        add: 'Save',
+        saved: 'Saved',
+        removed: 'Removed',
+        busy: 'The composer is busy. Try again in a moment.',
+        loadFailed: 'Could not load phrases',
+        saveFailed: 'Could not save',
+        deleteFailed: 'Could not delete',
+        tooLong: 'That phrase is too long (2000 characters max)',
+      },
+    };
+
+    const CSS = `
+.dsh-qp-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin: 0;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.dsh-qp-trigger:hover,
+.dsh-qp-trigger[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-qp-trigger svg { display: block; flex: none; }
+.dsh-qp-panel {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 6px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent);
+  font: 400 13px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  text-align: left;
+}
+.dsh-qp-panel button {
+  font-family: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+.dsh-qp-panel button:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+.dsh-qp-save-current {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+}
+.dsh-qp-save-current:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+}
+.dsh-qp-save-current:disabled { opacity: 0.45; cursor: default; }
+.dsh-qp-save-current svg { flex: none; color: var(--dsw-alias-brand-primary); }
+.dsh-qp-notice {
+  padding: 5px 8px 1px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-qp-notice.is-error { color: var(--dsw-alias-state-error-primary); }
+.dsh-qp-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  margin-top: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dsh-qp-section {
+  margin: 8px 8px 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-qp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dsh-qp-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 8px;
+}
+.dsh-qp-row:hover {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+}
+.dsh-qp-phrase {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.dsh-qp-phrase-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.dsh-qp-icon-button,
+.dsh-qp-add-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 4px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dsh-qp-icon-button:hover {
+  color: var(--dsw-alias-state-error-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+}
+.dsh-qp-add-button:hover {
+  color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+}
+.dsh-qp-muted {
+  padding: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+}
+`;
+
+    async function fetchJson(url, options) {
+      const response = await fetch(url, options);
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+      if (!response.ok) {
+        throw new Error((data && data.message) || `HTTP ${response.status}`);
+      }
+      return data;
+    }
+
+    function preventBlur(event) {
+      event.preventDefault();
+    }
+
+    function PhrasesIcon() {
+      return h('svg', {
+        width: 14,
+        height: 14,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+      },
+      h('path', { d: 'M2.5 4h11M2.5 8h7M2.5 12h5' }),
+      h('path', { d: 'M12 9.5v4M10 11.5h4' }));
+    }
+
+    function PlusIcon() {
+      return h('svg', {
+        width: 14,
+        height: 14,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        'aria-hidden': true,
+      },
+      h('path', { d: 'M8 3.5v9M3.5 8h9' }));
+    }
+
+    function apply(ctx) {
+      const t = ctx.locale.bind('quickPhrases');
+      const localeStore = {
+        subscribe: (listener) => ctx.locale.subscribe(listener),
+        getSnapshot: () => ctx.locale.getLocale(),
+      };
+
+      function QuickPhrases(props) {
+        const { useInput, inputActions, useDocumentPortal } = props;
+        const draft = useInput((state) => state.draft);
+        const Portal = useDocumentPortal();
+        const triggerRef = useRef(null);
+        const panelRef = useRef(null);
+        const noticeTimer = useRef(null);
+        const [open, setOpen] = useState(false);
+        const [position, setPosition] = useState(null);
+        const [phrases, setPhrases] = useState([]);
+        const [suggestions, setSuggestions] = useState([]);
+        const [loadingPhrases, setLoadingPhrases] = useState(false);
+        const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+        const [busy, setBusy] = useState(false);
+        const [notice, setNotice] = useState(null);
+
+        useSyncExternalStore(localeStore.subscribe, localeStore.getSnapshot);
+
+        useEffect(() => () => {
+          if (noticeTimer.current) clearTimeout(noticeTimer.current);
+        }, []);
+
+        function flash(text, tone) {
+          setNotice({ text, tone: tone || 'ok' });
+          if (noticeTimer.current) clearTimeout(noticeTimer.current);
+          noticeTimer.current = setTimeout(() => setNotice(null), 2200);
+        }
+
+        useEffect(() => {
+          if (!open) return undefined;
+          let alive = true;
+          setLoadingPhrases(true);
+          setLoadingSuggestions(true);
+          setSuggestions([]);
+          fetchJson(STATE_ROUTE)
+            .then((data) => {
+              if (alive) setPhrases(Array.isArray(data?.phrases) ? data.phrases : []);
+            })
+            .catch(() => {
+              if (alive) flash(t('loadFailed'), 'error');
+            })
+            .finally(() => {
+              if (alive) setLoadingPhrases(false);
+            });
+          fetchJson(SUGGESTIONS_ROUTE)
+            .then((data) => {
+              if (alive) setSuggestions(Array.isArray(data?.suggestions) ? data.suggestions : []);
+            })
+            .catch(() => {
+              if (alive) setSuggestions([]);
+            })
+            .finally(() => {
+              if (alive) setLoadingSuggestions(false);
+            });
+          return () => {
+            alive = false;
+          };
+        }, [open]);
+
+        useEffect(() => {
+          if (!open) return undefined;
+          const onPointerDown = (event) => {
+            if (panelRef.current && panelRef.current.contains(event.target)) return;
+            if (triggerRef.current && triggerRef.current.contains(event.target)) return;
+            setOpen(false);
+          };
+          const onKeyDown = (event) => {
+            if (event.key === 'Escape') setOpen(false);
+          };
+          const onResize = () => setOpen(false);
+          document.addEventListener('pointerdown', onPointerDown, true);
+          document.addEventListener('keydown', onKeyDown, true);
+          window.addEventListener('resize', onResize);
+          return () => {
+            document.removeEventListener('pointerdown', onPointerDown, true);
+            document.removeEventListener('keydown', onKeyDown, true);
+            window.removeEventListener('resize', onResize);
+          };
+        }, [open]);
+
+        function togglePanel() {
+          if (open) {
+            setOpen(false);
+            return;
+          }
+          const trigger = triggerRef.current;
+          if (!trigger) return;
+          const rect = trigger.getBoundingClientRect();
+          const width = Math.min(340, window.innerWidth - 24);
+          const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+          const maxHeight = Math.max(180, Math.min(440, rect.top - 24));
+          setPosition({
+            left,
+            bottom: window.innerHeight - rect.top + 8,
+            width,
+            maxHeight,
+          });
+          setNotice(null);
+          setOpen(true);
+        }
+
+        async function savePhrase(text) {
+          const clean = text.trim();
+          if (clean.length === 0) return;
+          if (clean.length > MAX_PHRASE_LENGTH) {
+            flash(t('tooLong'), 'error');
+            return;
+          }
+          if (busy) return;
+          setBusy(true);
+          try {
+            const data = await fetchJson(PHRASES_ROUTE, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ text: clean }),
+            });
+            setPhrases(Array.isArray(data?.phrases) ? data.phrases : []);
+            flash(t('saved'), 'ok');
+          } catch {
+            flash(t('saveFailed'), 'error');
+          } finally {
+            setBusy(false);
+          }
+        }
+
+        function saveCurrent() {
+          const clean = draft.trim();
+          if (clean.length === 0) return;
+          void savePhrase(clean);
+        }
+
+        async function deletePhrase(id) {
+          if (busy) return;
+          setBusy(true);
+          try {
+            const data = await fetchJson(DELETE_ROUTE, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ id }),
+            });
+            setPhrases(Array.isArray(data?.phrases) ? data.phrases : []);
+            flash(t('removed'), 'ok');
+          } catch {
+            flash(t('deleteFailed'), 'error');
+          } finally {
+            setBusy(false);
+          }
+        }
+
+        function insertPhrase(text) {
+          if (!inputActions) {
+            flash(t('busy'), 'error');
+            return;
+          }
+          try {
+            const span = inputActions.captureInsertion();
+            if (!inputActions.insertText(text, span)) {
+              flash(t('busy'), 'error');
+              return;
+            }
+            inputActions.persistDraft();
+            setOpen(false);
+          } catch {
+            flash(t('busy'), 'error');
+          }
+        }
+
+        const visibleSuggestions = suggestions.filter(
+          (item) => !phrases.some((phrase) => phrase.text === item.text),
+        );
+        const empty = !loadingPhrases && !loadingSuggestions
+          && phrases.length === 0 && visibleSuggestions.length === 0;
+
+        return h(React.Fragment, null,
+          h('style', null, CSS),
+          h('button', {
+            ref: triggerRef,
+            type: 'button',
+            className: 'dsh-qp-trigger',
+            'aria-haspopup': 'dialog',
+            'aria-expanded': open ? 'true' : 'false',
+            'aria-label': t('dialogLabel'),
+            onMouseDown: preventBlur,
+            onClick: togglePanel,
+          }, h(PhrasesIcon), h('span', null, t('trigger'))),
+          open && position
+            ? h(Portal, null,
+              h('div', {
+                ref: panelRef,
+                className: 'dsh-qp-panel',
+                role: 'dialog',
+                'aria-label': t('dialogLabel'),
+                style: {
+                  left: `${position.left}px`,
+                  bottom: `${position.bottom}px`,
+                  width: `${position.width}px`,
+                  maxHeight: `${position.maxHeight}px`,
+                },
+              },
+              h('button', {
+                type: 'button',
+                className: 'dsh-qp-save-current',
+                disabled: busy || draft.trim().length === 0,
+                'aria-label': t('saveCurrentAria'),
+                onMouseDown: preventBlur,
+                onClick: saveCurrent,
+              }, h(PlusIcon), h('span', null, t('saveCurrent'))),
+              notice
+                ? h('div', {
+                  className: notice.tone === 'error' ? 'dsh-qp-notice is-error' : 'dsh-qp-notice',
+                  role: 'status',
+                }, notice.text)
+                : null,
+              h('div', { className: 'dsh-qp-scroll' },
+                loadingPhrases ? h('div', { className: 'dsh-qp-muted' }, t('loading')) : null,
+                phrases.length > 0
+                  ? h('div', { className: 'dsh-qp-section' }, t('savedSection'))
+                  : null,
+                phrases.length > 0
+                  ? h('ul', { className: 'dsh-qp-list' }, phrases.map((phrase) => h('li', {
+                    key: phrase.id,
+                    className: 'dsh-qp-row',
+                  },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-qp-phrase',
+                    onMouseDown: preventBlur,
+                    onClick: () => insertPhrase(phrase.text),
+                  }, h('span', { className: 'dsh-qp-phrase-text' }, phrase.text)),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-qp-icon-button',
+                    'aria-label': `${t('remove')}: ${phrase.text}`,
+                    onMouseDown: preventBlur,
+                    onClick: () => { void deletePhrase(phrase.id); },
+                  }, '×'))))
+                  : null,
+                loadingSuggestions ? h('div', { className: 'dsh-qp-muted' }, t('mining')) : null,
+                visibleSuggestions.length > 0
+                  ? h('div', { className: 'dsh-qp-section' }, t('suggestedSection'))
+                  : null,
+                visibleSuggestions.length > 0
+                  ? h('ul', { className: 'dsh-qp-list' }, visibleSuggestions.map((item) => h('li', {
+                    key: item.text,
+                    className: 'dsh-qp-row',
+                  },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-qp-phrase',
+                    onMouseDown: preventBlur,
+                    onClick: () => insertPhrase(item.text),
+                  }, h('span', { className: 'dsh-qp-phrase-text' }, item.text)),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-qp-add-button',
+                    'aria-label': `${t('add')}: ${item.text}`,
+                    onMouseDown: preventBlur,
+                    onClick: () => { void savePhrase(item.text); },
+                  }, '+')))
+                  )
+                  : null,
+                empty ? h('div', { className: 'dsh-qp-muted' }, t('empty')) : null))
+            )
+            : null,
+        );
+      }
+
+      ctx.effect(() => {
+        const disposeZh = ctx.locale.register('quickPhrases', 'zh', MESSAGES.zh);
+        const disposeEn = ctx.locale.register('quickPhrases', 'en', MESSAGES.en);
+        return () => {
+          disposeZh();
+          disposeEn();
+        };
+      }, 'quick-phrases: locale dictionaries');
+
+      ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+        name: 'conversation.input.left',
+        id: 'quick-phrases',
+        order: 10,
+      }, QuickPhrases));
+    }
+
+    return {
+      inject: ['slots', 'locale'],
+      apply,
+    };
+  },
+});

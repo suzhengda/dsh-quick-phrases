@@ -1,0 +1,44 @@
+# 快捷短语（dsh-quick-phrases）
+
+DeepSeek Harness 的输入框插件：把反复要打的指令存成短语，点一下就填进输入框；还会从你最近的会话里找出你常说、总在重复打的话。
+
+## 功能
+
+- 输入框左侧的「短语」按钮打开面板，不离开输入框。
+- 「存为短语」把当前输入内容存下来：去掉首尾空白，空内容不能存，最长 2000 字。
+- 「我的短语」点一下填进输入框（替换当前选中的位置）；右侧 × 删除。
+- 「常用说法」从最近 30 天的会话（最多读取 150 个最近会话，不含子 agent 的会话）里，挑出你发过 2 次以上的短指令（6–120 字），最多 8 条。点 ＋ 保存成正式短语。
+- 中英文界面，跟随 DSH 的明暗主题。
+
+第一次打开面板时，「常用说法」的计算可能要十几秒（之前已在后台算过则立刻返回）。算出的结果缓存 24 小时；插件加载 5 秒后会在后台开始预计算。
+
+## 安装
+
+在 DeepSeek Harness 里安装本地插件目录即可（插件管理里选择此目录，或让 agent 用 `plugin_manager` 的 `install_bundle` 指向本目录）。装好并加载完成后，输入框左侧会出现「短语」按钮。
+
+插件用到 DSH 的 `webServer` 和 `slots` / `locale` 客户端服务，按 0.3.0-rc.4 的接口开发，在 Windows 上验证。
+
+## 数据
+
+- `~/.dsh/quick-phrases.json`：你保存的短语。
+- `~/.dsh/quick-phrases-suggestions.json`：常用说法的缓存。
+- 常用说法只在本机读取 DSH 自己的会话日志里的用户消息，不上传任何内容，不读取子 agent 会话。
+
+## 开发与测试
+
+```
+node test/host.test.mjs
+node test/client.test.mjs
+```
+
+`test/host.test.mjs` 起一个本地 HTTP 服务驱动 Host 路由，覆盖保存、删除、去重、鉴权、错误处理和建议挖掘。`test/client.test.mjs` 用一套无 DOM 的迷你 React 运行时驱动真实的 `client.js`，覆盖按钮、面板、填入、保存、删除、Escape 关闭和语言切换。两者都需要 Node 22+（`zlib.zstdDecompressSync`）。
+
+## 已知限制
+
+- 常用说法按文本原样计数：同一个意思换了说法会分开算，且只取用户消息，不考虑上下文。
+- 建议只在本机缓存，不跨设备同步。
+- 当前没有导出/导入短语的界面；需要时可以直接编辑 `~/.dsh/quick-phrases.json`（保留 `{ "phrases": [ { "id", "text", "createdAt" } ] }` 结构）。
+
+## License
+
+MIT

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Quick phrases",
+    "description": "Save short instruction phrases beside the composer and click to insert one. Also surfaces instructions you keep repeating in recent conversations.",
+    "detail": "docs/DETAIL.md"
+  }
+}
