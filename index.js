@@ -1,14 +1,12 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { zstdDecompress } from 'node:zlib';
+import { createPhraseStore, stateRoot } from './lib/phrase-store.js';
 
 export const name = 'quick-phrases';
 export const inject = ['webServer'];
 
-const MAX_PHRASE_LENGTH = 2000;
 const MAX_BODY_BYTES = 64 * 1024;
 const SUGGESTION_LIMIT = 8;
 const SUGGESTION_MIN_COUNT = 2;
@@ -22,10 +20,6 @@ const SUGGESTION_MAX_FILES = 150;
 const ZSTD_FRAME_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 const DIRECTIVE_HINT = /帮我|给我|请|把|改|查|看下|提交|合并|推送|测试|验证|修复|安装|删除|写|做|优化|实现|更新|打包|发布|通知|记住|不要|别|必须|先|直接|再|继续|检查|确认|发/;
 const decompressFrame = typeof zstdDecompress === 'function' ? promisify(zstdDecompress) : null;
-
-function stateRoot() {
-  return process.env.DSH_HOME || path.join(homedir(), '.dsh');
-}
 
 function sendJson(res, status, payload) {
   res.statusCode = status;
@@ -96,108 +90,6 @@ async function readJsonObjectBody(req) {
     throw httpError(400, 'bad-request', 'request body must be a JSON object');
   }
   return parsed;
-}
-
-function normalizePhrases(input) {
-  if (!Array.isArray(input)) return [];
-  const seen = new Set();
-  const phrases = [];
-  for (const entry of input) {
-    if (!entry || typeof entry !== 'object' || typeof entry.text !== 'string') continue;
-    const text = entry.text.trim();
-    if (text.length === 0 || text.length > MAX_PHRASE_LENGTH || seen.has(text)) continue;
-    seen.add(text);
-    phrases.push({
-      id: typeof entry.id === 'string' && entry.id.length > 0 ? entry.id : randomUUID(),
-      text,
-      createdAt: typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
-        ? entry.createdAt
-        : Date.now(),
-    });
-  }
-  return phrases;
-}
-
-function publicPhrases(store) {
-  return store.phrases.map(({ id, text, createdAt }) => ({ id, text, createdAt }));
-}
-
-function createPhraseStore() {
-  const file = path.join(stateRoot(), 'quick-phrases.json');
-  let loaded = null;
-  let mutationTail = Promise.resolve();
-
-  async function load() {
-    if (loaded !== null) return loaded;
-    try {
-      const parsed = JSON.parse(await readFile(file, 'utf8'));
-      loaded = { version: 1, phrases: normalizePhrases(parsed?.phrases) };
-    } catch (error) {
-      if (error?.code !== 'ENOENT') {
-        console.warn('[quick-phrases] could not read phrase store:', error?.message ?? error);
-      }
-      loaded = { version: 1, phrases: [] };
-    }
-    return loaded;
-  }
-
-  function serialize(task) {
-    const result = mutationTail.then(task, task);
-    mutationTail = result.then(() => undefined, () => undefined);
-    return result;
-  }
-
-  async function persist(next) {
-    await mkdir(path.dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(temp, JSON.stringify(next, null, 2), 'utf8');
-    await rename(temp, file);
-  }
-
-  async function list() {
-    return publicPhrases(await load());
-  }
-
-  function add(inputText) {
-    return serialize(async () => {
-      const store = await load();
-      const text = typeof inputText === 'string' ? inputText.trim() : '';
-      if (text.length === 0) {
-        throw httpError(400, 'bad-request', 'phrase text must not be empty');
-      }
-      if (text.length > MAX_PHRASE_LENGTH) {
-        throw httpError(400, 'bad-request', `phrase text must be at most ${MAX_PHRASE_LENGTH} characters`);
-      }
-      if (store.phrases.some((phrase) => phrase.text === text)) {
-        return publicPhrases(store);
-      }
-      const next = {
-        version: 1,
-        phrases: [{ id: randomUUID(), text, createdAt: Date.now() }, ...store.phrases],
-      };
-      await persist(next);
-      loaded = next;
-      return publicPhrases(next);
-    });
-  }
-
-  function remove(id) {
-    return serialize(async () => {
-      const store = await load();
-      if (typeof id !== 'string' || id.length === 0) {
-        throw httpError(400, 'bad-request', 'phrase id must be a string');
-      }
-      if (!store.phrases.some((phrase) => phrase.id === id)) {
-        return publicPhrases(store);
-      }
-      const next = { version: 1, phrases: store.phrases.filter((phrase) => phrase.id !== id) };
-      await persist(next);
-      loaded = next;
-      return publicPhrases(next);
-    });
-  }
-
-  return { list, add, remove };
 }
 
 function splitZstdFrames(buffer) {

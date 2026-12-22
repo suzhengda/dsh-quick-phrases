@@ -17,6 +17,9 @@ window.__ModuleLoader__.load({
         dialogLabel: '快捷短语',
         saveCurrent: '存为短语',
         saveCurrentAria: '把当前输入存为短语',
+        newPhrasePlaceholder: '输入新短语…',
+        newPhraseLabel: '新短语',
+        newPhraseSubmit: '添加',
         savedSection: '我的短语',
         suggestedSection: '常用说法',
         empty: '暂无短语',
@@ -39,6 +42,9 @@ window.__ModuleLoader__.load({
         dialogLabel: 'Quick phrases',
         saveCurrent: 'Save phrase',
         saveCurrentAria: 'Save the current input as a phrase',
+        newPhrasePlaceholder: 'Type a new phrase…',
+        newPhraseLabel: 'New phrase',
+        newPhraseSubmit: 'Add',
         savedSection: 'My phrases',
         suggestedSection: 'Frequently used',
         empty: 'No phrases yet',
@@ -129,6 +135,46 @@ window.__ModuleLoader__.load({
 }
 .dsh-qp-save-current:disabled { opacity: 0.45; cursor: default; }
 .dsh-qp-save-current svg { flex: none; color: var(--dsw-alias-brand-primary); }
+.dsh-qp-new {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.dsh-qp-new-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+}
+.dsh-qp-new-input::placeholder { color: var(--dsw-alias-label-secondary); }
+.dsh-qp-new-input:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -1px;
+}
+.dsh-qp-new-submit {
+  flex: none;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dsh-qp-new-submit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+}
+.dsh-qp-new-submit:disabled { opacity: 0.45; cursor: default; }
 .dsh-qp-notice {
   padding: 5px 8px 1px;
   font-size: 12px;
@@ -321,6 +367,7 @@ window.__ModuleLoader__.load({
         const [busy, setBusy] = useState(false);
         const [confirmingId, setConfirmingId] = useState(null);
         const [notice, setNotice] = useState(null);
+        const [newPhrase, setNewPhrase] = useState('');
 
         useSyncExternalStore(localeStore.subscribe, localeStore.getSnapshot);
 
@@ -436,12 +483,12 @@ window.__ModuleLoader__.load({
 
         async function savePhrase(text) {
           const clean = text.trim();
-          if (clean.length === 0) return;
+          if (clean.length === 0) return false;
           if (clean.length > MAX_PHRASE_LENGTH) {
             flash(t('tooLong'), 'error');
-            return;
+            return false;
           }
-          if (busy) return;
+          if (busy) return false;
           setBusy(true);
           try {
             const data = await fetchJson(PHRASES_ROUTE, {
@@ -452,8 +499,10 @@ window.__ModuleLoader__.load({
             revisionRef.current += 1;
             setPhrases(Array.isArray(data?.phrases) ? data.phrases : []);
             flash(t('saved'), 'ok');
+            return true;
           } catch {
             flash(t('saveFailed'), 'error');
+            return false;
           } finally {
             setBusy(false);
           }
@@ -463,6 +512,12 @@ window.__ModuleLoader__.load({
           const clean = draft.trim();
           if (clean.length === 0) return;
           void savePhrase(clean);
+        }
+
+        async function addNewPhrase() {
+          const clean = newPhrase.trim();
+          if (clean.length === 0 || busy) return;
+          if (await savePhrase(clean)) setNewPhrase('');
         }
 
         async function deletePhrase(id) {
@@ -546,6 +601,28 @@ window.__ModuleLoader__.load({
                 onMouseDown: preventBlur,
                 onClick: saveCurrent,
               }, h(PlusIcon), h('span', null, t('saveCurrent'))),
+              h('form', {
+                className: 'dsh-qp-new',
+                onSubmit: (event) => {
+                  event.preventDefault();
+                  void addNewPhrase();
+                },
+              },
+              h('input', {
+                type: 'text',
+                className: 'dsh-qp-new-input',
+                value: newPhrase,
+                placeholder: t('newPhrasePlaceholder'),
+                'aria-label': t('newPhraseLabel'),
+                maxLength: MAX_PHRASE_LENGTH,
+                disabled: busy,
+                onChange: (event) => setNewPhrase(event.target.value),
+              }),
+              h('button', {
+                type: 'submit',
+                className: 'dsh-qp-new-submit',
+                disabled: busy || newPhrase.trim().length === 0,
+              }, t('newPhraseSubmit'))),
               notice
                 ? h('div', {
                   className: notice.tone === 'error' ? 'dsh-qp-notice is-error' : 'dsh-qp-notice',

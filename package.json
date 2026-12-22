@@ -11,7 +11,10 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "client.js", "cordis.patch.yml", "locale", "docs", "icon.svg", "README.md", "LICENSE"],
+  "bin": {
+    "quick-phrases": "./bin/quick-phrases.mjs"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "locale", "docs", "icon.svg", "bin", "lib", "integrations", "scripts", "README.md", "LICENSE"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {

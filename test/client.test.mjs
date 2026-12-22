@@ -287,6 +287,18 @@ check('panel opens on click', byClass('dsh-qp-panel').length === 1);
 check('suggestions rendered', textOf(tree).includes('改完提交并合并 test 分支'));
 const saveCurrent = byClass('dsh-qp-save-current')[0];
 check('save-current disabled while draft empty', saveCurrent?.props.disabled === true);
+check('new phrase input rendered empty', byClass('dsh-qp-new-input')[0]?.props.value === '');
+check('new phrase submit disabled while empty', byClass('dsh-qp-new-submit')[0]?.props.disabled === true);
+byClass('dsh-qp-new-input')[0].props.onChange({ target: { value: '  自己手写的新短语  ' } });
+renderOnce();
+check('new phrase input keeps typed text', byClass('dsh-qp-new-input')[0]?.props.value === '  自己手写的新短语  ');
+check('new phrase submit enabled with text', byClass('dsh-qp-new-submit')[0]?.props.disabled === false);
+byClass('dsh-qp-new')[0].props.onSubmit({ preventDefault() {} });
+await waitFor(() => savedTexts().includes('自己手写的新短语'));
+check('custom typed phrase saved trimmed', savedTexts().includes('自己手写的新短语'));
+await waitFor(() => byClass('dsh-qp-new-input')[0]?.props.value === '');
+check('new phrase input cleared after save', byClass('dsh-qp-new-input')[0]?.props.value === '');
+check('custom phrase listed in panel', textOf(tree).includes('自己手写的新短语'));
 
 draft = '保存这句：把改动提交并推上去';
 renderOnce();
@@ -313,7 +325,8 @@ check('trigger links to the dialog with aria-controls', byClass('dsh-qp-trigger'
 check('suggestion add button present', byClass('dsh-qp-add-button').length === 2);
 const addBtn = byClass('dsh-qp-add-button').find((n) => (n.props['aria-label'] || '').includes('改完提交并合并 test 分支'));
 addBtn.props.onClick();
-await waitFor(() => savedTexts().includes('改完提交并合并 test 分支') && !textOf(tree).includes('正在整理'));
+await waitFor(() => savedTexts().includes('改完提交并合并 test 分支')
+  && byClass('dsh-qp-add-button').every((n) => !(n.props['aria-label'] || '').includes('改完提交并合并 test 分支')));
 check('suggestion saved', savedTexts().includes('改完提交并合并 test 分支'));
 check('saved suggestion hidden from suggestions', byClass('dsh-qp-add-button').every((n) => !(n.props['aria-label'] || '').includes('改完提交并合并 test 分支')));
 
