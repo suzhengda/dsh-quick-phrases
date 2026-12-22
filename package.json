@@ -14,7 +14,7 @@
   "bin": {
     "quick-phrases": "./bin/quick-phrases.mjs"
   },
-  "files": ["index.js", "client.js", "cordis.patch.yml", "locale", "docs", "icon.svg", "bin", "lib", "integrations", "scripts", "README.md", "LICENSE"],
+  "files": ["index.js", "client.js", "cordis.patch.yml", "locale", "docs", "icon.svg", "bin", "lib", "integrations", "scripts", "desktop/QuickPhrasesOverlay.cs", "README.md", "LICENSE"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {

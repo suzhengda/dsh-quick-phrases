@@ -2,6 +2,8 @@
 
 DeepSeek Harness 的输入框插件：把反复要打的指令存成短语，点一下就填进输入框；还会从你最近的会话里找出你常说、总在重复打的话。
 
+另外带一个 Windows 桌面悬浮小窗，给 Codex 等没有 DSH 输入框插槽的应用用：点一下短语，就把它填进当前焦点窗口的输入框。
+
 ## 功能
 
 - 输入框左侧的「短语」按钮打开面板，不离开输入框。
@@ -19,19 +21,27 @@ DeepSeek Harness 的输入框插件：把反复要打的指令存成短语，点
 
 插件用到 DSH 的 `webServer` 和 `slots` / `locale` 客户端服务，按 0.3.0-rc.4 的接口开发，在 Windows 上验证。
 
-## 和 Codex 共用短语库
+## 在 Codex 里用：桌面悬浮窗
 
-DSH 面板和 Codex 读写同一份 `~/.dsh/quick-phrases.json`，不需要导出导入。
+Codex 桌面端没有 DSH 那样的输入框插槽，所以用一个独立的置顶小窗把短语库放到桌面上。点一条短语，它会向当前焦点窗口发送 Ctrl+V，把原文填进 Codex 的输入框。
 
-在 Codex 里装上技能：
+安装并启动（Windows，用系统自带的 .NET Framework 编译器）：
 
 ```
-node scripts/install-codex-skill.mjs
+powershell -ExecutionPolicy Bypass -File scripts/install-desktop-overlay.ps1
 ```
 
-之后在 Codex 输入 `$quick-phrases 2`（序号按 `list` 的结果）或 `$quick-phrases 提交测试`（按文字找最贴近的一条），Codex 会从短语库里取出那条原文当作指令执行。只输入 `$quick-phrases` 会让它列出编号，问你选哪条。
+脚本会编译出 `desktop\bin\QuickPhrasesOverlay.exe`，在「启动」文件夹创建 `QuickPhrasesOverlay.lnk`，然后启动悬浮窗。
 
-也可以用命令行直接维护，Codex 会用同样的方法：
+- 桌面上出现蓝色「短语」小条，总是置顶。按住标题区拖动可挪位置，位置记在 `~/.dsh/quick-phrases-overlay.txt`。
+- 点「短语」或按 `Ctrl+Alt+Q` 展开、收起。每次展开都重新读取 `~/.dsh/quick-phrases.json`。
+- 先让 Codex 窗口停在焦点上、光标在输入框里，再点悬浮窗里的短语：面板收起，原文进剪贴板并粘到输入框，0.5 秒后剪贴板恢复成原来的内容。悬浮窗不抢焦点。
+- 右键菜单可以「退出」。要重新打开，再运行 `desktop\bin\QuickPhrasesOverlay.exe` 或执行上面的安装脚本。
+- 悬浮窗只负责使用短语；新增、删除仍然在 DSH 面板里做，或者用下面的命令行。
+
+短语库三个地方共用 `~/.dsh/quick-phrases.json`，不需要导出导入。DSH 面板和悬浮窗每次打开都重新读盘；命令行直接改这个文件。
+
+命令行：
 
 ```
 node bin/quick-phrases.mjs list
@@ -39,7 +49,13 @@ node bin/quick-phrases.mjs add "改完提交并合并测试分支"
 node bin/quick-phrases.mjs remove 2
 ```
 
-在 DSH 面板里新增、删除的短语，Codex 下次 `list` 就能看到；Codex 侧用命令行加的词，DSH 面板每次打开都重新读盘，也能马上看到。Codex 技能还会在你说「把这句存成短语」或「从你的记忆里整理常用短语」时按这个命令行维护（先列候选、确认后再写）。
+也可以给 Codex 装一个维护短语的技能：
+
+```
+node scripts/install-codex-skill.mjs
+```
+
+之后对 Codex 说「把这句存成短语」或「从你的记忆里整理常用短语」，它会调用上面的命令行读写同一个短语库（整理时先列候选，确认后再写）。这个技能只做维护，日常点短语用桌面悬浮窗。
 
 ## 数据
 
@@ -62,6 +78,8 @@ node test/cli.test.mjs
 
 - 常用说法按文本原样计数：同一个意思换了说法会分开算，且只取用户消息，不考虑上下文。
 - 建议只在本机缓存，不跨设备同步。
+- 桌面悬浮窗目前只支持 Windows。它恢复剪贴板时只保留常用的文本、RTF、图片和文件列表，其他剪贴板格式可能丢失。
+- 桌面悬浮窗的点击粘贴靠全局 Ctrl+V：如果输入框禁用粘贴，或者当时焦点不在可输入的窗口上，短语不会进去。
 - Codex 侧不会自动从 Codex 的会话日志里挖建议短语；让 Codex 从自己的对话或记忆里整理，或直接用命令行加。
 - 目前只在同一台机器上共用一份短语文件，不跨设备同步。
 
