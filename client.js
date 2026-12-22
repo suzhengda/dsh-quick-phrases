@@ -26,6 +26,8 @@ window.__ModuleLoader__.load({
         add: '保存',
         saved: '已保存',
         removed: '已删除',
+        confirmRemove: '再点一次删除',
+        confirmRemoveShort: '确认',
         busy: '输入框正忙，请稍后再试',
         loadFailed: '读取失败',
         saveFailed: '保存失败',
@@ -46,6 +48,8 @@ window.__ModuleLoader__.load({
         add: 'Save',
         saved: 'Saved',
         removed: 'Removed',
+        confirmRemove: 'Click again to remove',
+        confirmRemoveShort: 'Confirm',
         busy: 'The composer is busy. Try again in a moment.',
         loadFailed: 'Could not load phrases',
         saveFailed: 'Could not save',
@@ -209,13 +213,27 @@ window.__ModuleLoader__.load({
   line-height: 1;
   cursor: pointer;
 }
-.dsh-qp-icon-button:hover {
+.dsh-qp-icon-button:hover:not(:disabled) {
   color: var(--dsw-alias-state-error-primary);
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
 }
-.dsh-qp-add-button:hover {
+.dsh-qp-add-button:hover:not(:disabled) {
   color: var(--dsw-alias-brand-primary);
   background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+}
+.dsh-qp-icon-button.is-confirming {
+  width: auto;
+  min-width: 24px;
+  padding: 0 6px;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dsh-qp-icon-button:disabled,
+.dsh-qp-add-button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .dsh-qp-muted {
   padding: 8px;
@@ -241,6 +259,11 @@ window.__ModuleLoader__.load({
 
     function preventBlur(event) {
       event.preventDefault();
+    }
+
+    function ariaText(text) {
+      const value = String(text);
+      return value.length > 64 ? `${value.slice(0, 64)}…` : value;
     }
 
     function PhrasesIcon() {
@@ -287,6 +310,8 @@ window.__ModuleLoader__.load({
         const triggerRef = useRef(null);
         const panelRef = useRef(null);
         const noticeTimer = useRef(null);
+        const focusOnOpenRef = useRef(false);
+        const revisionRef = useRef(0);
         const [open, setOpen] = useState(false);
         const [position, setPosition] = useState(null);
         const [phrases, setPhrases] = useState([]);
@@ -294,6 +319,7 @@ window.__ModuleLoader__.load({
         const [loadingPhrases, setLoadingPhrases] = useState(false);
         const [loadingSuggestions, setLoadingSuggestions] = useState(false);
         const [busy, setBusy] = useState(false);
+        const [confirmingId, setConfirmingId] = useState(null);
         const [notice, setNotice] = useState(null);
 
         useSyncExternalStore(localeStore.subscribe, localeStore.getSnapshot);
@@ -303,20 +329,39 @@ window.__ModuleLoader__.load({
         }, []);
 
         function flash(text, tone) {
-          setNotice({ text, tone: tone || 'ok' });
-          if (noticeTimer.current) clearTimeout(noticeTimer.current);
-          noticeTimer.current = setTimeout(() => setNotice(null), 2200);
+          const kind = tone || 'ok';
+          setNotice({ text, tone: kind });
+          if (noticeTimer.current) {
+            clearTimeout(noticeTimer.current);
+            noticeTimer.current = null;
+          }
+          if (kind !== 'error') {
+            noticeTimer.current = setTimeout(() => {
+              noticeTimer.current = null;
+              setNotice(null);
+            }, 2200);
+          }
         }
+
+        useEffect(() => {
+          if (!open || !focusOnOpenRef.current) return;
+          focusOnOpenRef.current = false;
+          const panel = panelRef.current;
+          if (panel && typeof panel.focus === 'function') panel.focus();
+        }, [open]);
 
         useEffect(() => {
           if (!open) return undefined;
           let alive = true;
+          const requestRevision = revisionRef.current;
           setLoadingPhrases(true);
           setLoadingSuggestions(true);
           setSuggestions([]);
           fetchJson(STATE_ROUTE)
             .then((data) => {
-              if (alive) setPhrases(Array.isArray(data?.phrases) ? data.phrases : []);
+              if (alive && revisionRef.current === requestRevision) {
+                setPhrases(Array.isArray(data?.phrases) ? data.phrases : []);
+              }
             })
             .catch(() => {
               if (alive) flash(t('loadFailed'), 'error');
@@ -347,7 +392,12 @@ window.__ModuleLoader__.load({
             setOpen(false);
           };
           const onKeyDown = (event) => {
-            if (event.key === 'Escape') setOpen(false);
+            if (event.key !== 'Escape') return;
+            setOpen(false);
+            setConfirmingId(null);
+            if (triggerRef.current && typeof triggerRef.current.focus === 'function') {
+              triggerRef.current.focus();
+            }
           };
           const onResize = () => setOpen(false);
           document.addEventListener('pointerdown', onPointerDown, true);
@@ -360,9 +410,10 @@ window.__ModuleLoader__.load({
           };
         }, [open]);
 
-        function togglePanel() {
+        function togglePanel(event) {
           if (open) {
             setOpen(false);
+            setConfirmingId(null);
             return;
           }
           const trigger = triggerRef.current;
@@ -371,6 +422,7 @@ window.__ModuleLoader__.load({
           const width = Math.min(340, window.innerWidth - 24);
           const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
           const maxHeight = Math.max(180, Math.min(440, rect.top - 24));
+          focusOnOpenRef.current = Boolean(event && event.detail === 0);
           setPosition({
             left,
             bottom: window.innerHeight - rect.top + 8,
@@ -378,6 +430,7 @@ window.__ModuleLoader__.load({
             maxHeight,
           });
           setNotice(null);
+          setConfirmingId(null);
           setOpen(true);
         }
 
@@ -396,6 +449,7 @@ window.__ModuleLoader__.load({
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ text: clean }),
             });
+            revisionRef.current += 1;
             setPhrases(Array.isArray(data?.phrases) ? data.phrases : []);
             flash(t('saved'), 'ok');
           } catch {
@@ -420,6 +474,7 @@ window.__ModuleLoader__.load({
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ id }),
             });
+            revisionRef.current += 1;
             setPhrases(Array.isArray(data?.phrases) ? data.phrases : []);
             flash(t('removed'), 'ok');
           } catch {
@@ -441,6 +496,7 @@ window.__ModuleLoader__.load({
               return;
             }
             inputActions.persistDraft();
+            setConfirmingId(null);
             setOpen(false);
           } catch {
             flash(t('busy'), 'error');
@@ -461,6 +517,7 @@ window.__ModuleLoader__.load({
             className: 'dsh-qp-trigger',
             'aria-haspopup': 'dialog',
             'aria-expanded': open ? 'true' : 'false',
+            'aria-controls': open ? 'dsh-quick-phrases-panel' : undefined,
             'aria-label': t('dialogLabel'),
             onMouseDown: preventBlur,
             onClick: togglePanel,
@@ -469,9 +526,11 @@ window.__ModuleLoader__.load({
             ? h(Portal, null,
               h('div', {
                 ref: panelRef,
+                id: 'dsh-quick-phrases-panel',
                 className: 'dsh-qp-panel',
                 role: 'dialog',
                 'aria-label': t('dialogLabel'),
+                tabIndex: -1,
                 style: {
                   left: `${position.left}px`,
                   bottom: `${position.bottom}px`,
@@ -490,7 +549,7 @@ window.__ModuleLoader__.load({
               notice
                 ? h('div', {
                   className: notice.tone === 'error' ? 'dsh-qp-notice is-error' : 'dsh-qp-notice',
-                  role: 'status',
+                  role: notice.tone === 'error' ? 'alert' : 'status',
                 }, notice.text)
                 : null,
               h('div', { className: 'dsh-qp-scroll' },
@@ -509,13 +568,29 @@ window.__ModuleLoader__.load({
                     onMouseDown: preventBlur,
                     onClick: () => insertPhrase(phrase.text),
                   }, h('span', { className: 'dsh-qp-phrase-text' }, phrase.text)),
-                  h('button', {
-                    type: 'button',
-                    className: 'dsh-qp-icon-button',
-                    'aria-label': `${t('remove')}: ${phrase.text}`,
-                    onMouseDown: preventBlur,
-                    onClick: () => { void deletePhrase(phrase.id); },
-                  }, '×'))))
+                  (() => {
+                    const confirming = confirmingId === phrase.id;
+                    return h('button', {
+                      type: 'button',
+                      className: confirming
+                        ? 'dsh-qp-icon-button is-confirming'
+                        : 'dsh-qp-icon-button',
+                      'aria-label': confirming
+                        ? t('confirmRemove')
+                        : `${t('remove')}: ${ariaText(phrase.text)}`,
+                      disabled: busy,
+                      onMouseDown: preventBlur,
+                      onBlur: () => { if (confirming) setConfirmingId(null); },
+                      onClick: () => {
+                        if (!confirming) {
+                          setConfirmingId(phrase.id);
+                          return;
+                        }
+                        setConfirmingId(null);
+                        void deletePhrase(phrase.id);
+                      },
+                    }, confirming ? t('confirmRemoveShort') : '×');
+                  })())))
                   : null,
                 loadingSuggestions ? h('div', { className: 'dsh-qp-muted' }, t('mining')) : null,
                 visibleSuggestions.length > 0
@@ -535,7 +610,8 @@ window.__ModuleLoader__.load({
                   h('button', {
                     type: 'button',
                     className: 'dsh-qp-add-button',
-                    'aria-label': `${t('add')}: ${item.text}`,
+                    'aria-label': `${t('add')}: ${ariaText(item.text)}`,
+                    disabled: busy,
                     onMouseDown: preventBlur,
                     onClick: () => { void savePhrase(item.text); },
                   }, '+')))

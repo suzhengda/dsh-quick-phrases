@@ -79,6 +79,7 @@ let hookCursor = 0;
 let pendingEffects = [];
 let needsRender = false;
 let tree = [];
+const focusLog = [];
 let rootComponent = null;
 let rootProps = null;
 
@@ -201,6 +202,7 @@ function expand(node, out) {
   if (node.props.ref && typeof node.props.ref === 'object') {
     el.getBoundingClientRect = () => ({ left: 120, top: 600, right: 180, bottom: 628, width: 60, height: 28 });
     el.contains = () => false;
+    el.focus = () => { focusLog.push(el.className); };
     node.props.ref.current = el;
   }
   expand(node.props.children, el.children);
@@ -304,8 +306,10 @@ check('draft contains inserted phrase', draft.endsWith('保存这句：把改动
 check('panel closes after insert', byClass('dsh-qp-panel').length === 0);
 
 trigger = byClass('dsh-qp-trigger')[0];
-trigger.props.onClick();
+trigger.props.onClick({ detail: 0 });
 await waitFor(() => byClass('dsh-qp-add-button').length === 2);
+check('keyboard open moves focus into the dialog', focusLog.includes('dsh-qp-panel'));
+check('trigger links to the dialog with aria-controls', byClass('dsh-qp-trigger')[0]?.props['aria-controls'] === 'dsh-quick-phrases-panel');
 check('suggestion add button present', byClass('dsh-qp-add-button').length === 2);
 const addBtn = byClass('dsh-qp-add-button').find((n) => (n.props['aria-label'] || '').includes('改完提交并合并 test 分支'));
 addBtn.props.onClick();
@@ -316,12 +320,18 @@ check('saved suggestion hidden from suggestions', byClass('dsh-qp-add-button').e
 const delBtn = byClass('dsh-qp-icon-button').find((n) => (n.props['aria-label'] || '').includes('保存这句：把改动提交并推上去'));
 check('delete button present', Boolean(delBtn));
 delBtn.props.onClick();
+await pump(10);
+check('first delete click only asks for confirmation', savedTexts().includes('保存这句：把改动提交并推上去'));
+const confirmBtn = byClass('dsh-qp-icon-button').find((n) => (n.props['aria-label'] || '') === '再点一次删除');
+check('confirm button shown after first delete click', Boolean(confirmBtn) && textOf(confirmBtn).includes('确认'));
+confirmBtn.props.onClick();
 await waitFor(() => !savedTexts().includes('保存这句：把改动提交并推上去'));
 check('deleted from disk', !savedTexts().includes('保存这句：把改动提交并推上去'));
 
 for (const fn of [...(docListeners.get('keydown') || [])]) fn({ key: 'Escape' });
 await pump(30);
 check('Escape closes panel', byClass('dsh-qp-panel').length === 0);
+check('Escape returns focus to the trigger', focusLog[focusLog.length - 1] === 'dsh-qp-trigger');
 
 // language switch: text from dictionary, no extra state bookkeeping needed
 const oldSnapshot = snapshot;
