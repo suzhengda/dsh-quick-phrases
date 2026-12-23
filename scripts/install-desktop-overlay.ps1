@@ -20,6 +20,8 @@ Start-Sleep -Milliseconds 300
 
 & $compiler /nologo /target:winexe "/out:$outputExe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll $source
 if ($LASTEXITCODE -ne 0) { throw "编译失败，csc.exe 退出码 $LASTEXITCODE" }
+& icacls $outputExe /setintegritylevel Medium | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "设置程序完整性级别失败：icacls 退出码 $LASTEXITCODE" }
 Write-Host "已编译：$outputExe"
 
 if (-not $SkipStartup) {
@@ -35,7 +37,11 @@ if (-not $SkipStartup) {
 }
 
 if (-not $NoStart) {
-    Start-Process -FilePath $outputExe -WorkingDirectory $repoRoot
+    $launch = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = '"' + $outputExe + '"'
+        CurrentDirectory = $repoRoot
+    }
+    if ($launch.ReturnValue -ne 0) { throw "悬浮窗启动失败：Win32_Process.Create 返回 $($launch.ReturnValue)" }
     Start-Sleep -Milliseconds 800
     $process = Get-Process -Name QuickPhrasesOverlay -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -eq $process) { throw '悬浮窗进程没有启动' }

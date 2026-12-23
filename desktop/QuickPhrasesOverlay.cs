@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
@@ -30,6 +31,82 @@ namespace QuickPhrasesOverlay
         public static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")]
         public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+        [DllImport("user32.dll")]
+        public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
+        [DllImport("user32.dll")]
+        public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO info);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct GUITHREADINFO
+        {
+            public int cbSize;
+            public uint flags;
+            public IntPtr hwndActive;
+            public IntPtr hwndFocus;
+            public IntPtr hwndCapture;
+            public IntPtr hwndMenuOwner;
+            public IntPtr hwndMoveSize;
+            public IntPtr hwndCaret;
+            public RECT rcCaret;
+        }
+
+        public static string ForegroundFocusInfo()
+        {
+            GUITHREADINFO info = new GUITHREADINFO();
+            info.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+            if (!GetGUIThreadInfo(0, ref info)) return "gti-failed";
+            StringBuilder caption = new StringBuilder(128);
+            GetWindowText(info.hwndFocus, caption, caption.Capacity);
+            return "active=" + info.hwndActive.ToInt64() + " focus=" + info.hwndFocus.ToInt64() + " caption=" + caption;
+        }
+
+        public static void SendPasteShortcut()
+        {
+            byte controlScan = (byte)MapVirtualKey(VK_CONTROL, 0);
+            byte vScan = (byte)MapVirtualKey(VK_V, 0);
+            keybd_event(VK_CONTROL, controlScan, 0, UIntPtr.Zero);
+            Thread.Sleep(15);
+            keybd_event(VK_V, vScan, 0, UIntPtr.Zero);
+            Thread.Sleep(15);
+            keybd_event(VK_V, vScan, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            Thread.Sleep(15);
+            keybd_event(VK_CONTROL, controlScan, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+    }
+
+    internal static class OverlayDiagnostics
+    {
+        public static void Record(string message)
+        {
+            string line = DateTime.Now.ToString("HH:mm:ss.fff") + " " + message + Environment.NewLine;
+            try
+            {
+                string path = Path.Combine(PhrasePaths.StateRoot, "quick-phrases-overlay.log");
+                File.AppendAllText(path, line, Encoding.UTF8);
+            }
+            catch (Exception error)
+            {
+                try
+                {
+                    string fallback = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "quick-phrases-overlay-error.log");
+                    File.AppendAllText(fallback, line + "ERROR " + error.GetType().Name + ": " + error.Message + Environment.NewLine, Encoding.UTF8);
+                }
+                catch
+                {
+                }
+            }
+        }
     }
 
     internal static class GraphicsHelpers
@@ -287,7 +364,9 @@ namespace QuickPhrasesOverlay
 
         private bool expanded;
         private bool dragging;
+        private bool dragMoved;
         private Point dragReferenceScreen;
+        private Point dragStartScreen;
         private int anchorRight;
         private int anchorTop;
         private IntPtr targetWindowBeforeExpand = IntPtr.Zero;
@@ -347,7 +426,9 @@ namespace QuickPhrasesOverlay
             pillButton.Dock = DockStyle.Fill;
             pillButton.TabStop = false;
             pillButton.Cursor = Cursors.Hand;
-            pillButton.Click += delegate { Expand(); };
+            pillButton.MouseDown += OnDragMouseDown;
+            pillButton.MouseMove += OnDragMouseMove;
+            pillButton.MouseUp += OnDragMouseUp;
 
             contentPanel = new Panel();
             contentPanel.Dock = DockStyle.Fill;
@@ -392,6 +473,9 @@ namespace QuickPhrasesOverlay
             listPanel.MouseDown += OnDragMouseDown;
             listPanel.MouseMove += OnDragMouseMove;
             listPanel.MouseUp += OnDragMouseUp;
+            contentPanel.MouseDown += OnDragMouseDown;
+            contentPanel.MouseMove += OnDragMouseMove;
+            contentPanel.MouseUp += OnDragMouseUp;
 
             contentPanel.Controls.Add(listPanel);
             contentPanel.Controls.Add(collapseButton);
@@ -488,7 +572,7 @@ namespace QuickPhrasesOverlay
         private void LoadInitialPosition()
         {
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            anchorRight = area.Right - 16;
+            anchorRight = area.Right;
             anchorTop = area.Top + (area.Height - CollapsedHeight) / 2;
 
             bool loaded = false;
@@ -526,7 +610,7 @@ namespace QuickPhrasesOverlay
                 }
                 if (!visible)
                 {
-                    anchorRight = area.Right - 16;
+                    anchorRight = area.Right;
                     anchorTop = area.Top + (area.Height - CollapsedHeight) / 2;
                 }
             }
@@ -563,17 +647,38 @@ namespace QuickPhrasesOverlay
         {
             if (e.Button != MouseButtons.Left) return;
             dragging = true;
+            dragMoved = false;
             dragReferenceScreen = Cursor.Position;
+            dragStartScreen = dragReferenceScreen;
             Control source = sender as Control;
             if (source != null) source.Capture = true;
+            OverlayDiagnostics.Record("drag-down cursor=" + dragReferenceScreen.X + "," + dragReferenceScreen.Y +
+                " bounds=" + Left + "," + Top + " " + Width + "x" + Height);
         }
 
         private void OnDragMouseMove(object sender, MouseEventArgs e)
         {
             if (!dragging) return;
             Point current = Cursor.Position;
-            Location = new Point(Left + current.X - dragReferenceScreen.X, Top + current.Y - dragReferenceScreen.Y);
+            if (!dragMoved)
+            {
+                Size dragSize = SystemInformation.DragSize;
+                if (Math.Abs(current.X - dragStartScreen.X) >= dragSize.Width ||
+                    Math.Abs(current.Y - dragStartScreen.Y) >= dragSize.Height)
+                {
+                    dragMoved = true;
+                }
+            }
+            Point proposed = new Point(Left + current.X - dragReferenceScreen.X, Top + current.Y - dragReferenceScreen.Y);
+            Rectangle area = Screen.FromPoint(current).WorkingArea;
+            int left = Math.Min(Math.Max(proposed.X, area.Left), Math.Max(area.Left, area.Right - Width));
+            int top = Math.Min(Math.Max(proposed.Y, area.Top), Math.Max(area.Top, area.Bottom - Height));
+            Location = new Point(left, top);
             dragReferenceScreen = current;
+            if (dragMoved)
+            {
+                OverlayDiagnostics.Record("drag-move cursor=" + current.X + "," + current.Y + " left=" + left + " top=" + top);
+            }
         }
 
         private void OnDragMouseUp(object sender, MouseEventArgs e)
@@ -582,15 +687,34 @@ namespace QuickPhrasesOverlay
             dragging = false;
             Control source = sender as Control;
             if (source != null) source.Capture = false;
-            anchorRight = Right;
-            if (expanded) anchorTop = Top + (Height - CollapsedHeight) / 2;
-            else anchorTop = Top;
+            OverlayDiagnostics.Record("drag-up moved=" + dragMoved + " fromPill=" + (source == pillButton) +
+                " bounds=" + Left + "," + Top + " " + Width + "x" + Height +
+                " cursor=" + Cursor.Position.X + "," + Cursor.Position.Y);
+            if (!dragMoved)
+            {
+                if (source == pillButton) Expand();
+                return;
+            }
+
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            int top = Math.Min(Math.Max(Top, area.Top), Math.Max(area.Top, area.Bottom - CollapsedHeight));
+            int left = Math.Abs(Left - area.Left) <= Math.Abs(area.Right - Right)
+                ? area.Left
+                : area.Right - CollapsedWidth;
+            anchorRight = left + CollapsedWidth;
+            anchorTop = top;
+            if (expanded) Collapse();
+            else ApplyCollapsedPlacement();
+            OverlayDiagnostics.Record("drag-up-applied anchor=" + anchorRight + "," + anchorTop +
+                " bounds=" + Left + "," + Top + " " + Width + "x" + Height + " expanded=" + expanded);
             SavePosition();
         }
 
         public void Expand()
         {
             if (expanded) return;
+            OverlayDiagnostics.Record("expand-enter anchor=" + anchorRight + "," + anchorTop +
+                " bounds=" + Left + "," + Top + " " + Width + "x" + Height);
             IntPtr foreground = NativeMethods.GetForegroundWindow();
             if (foreground != IntPtr.Zero && foreground != Handle) targetWindowBeforeExpand = foreground;
 
@@ -615,16 +739,19 @@ namespace QuickPhrasesOverlay
             listPanel.Size = new Size(Math.Max(10, ClientSize.Width - 2), Math.Max(10, ClientSize.Height - HeaderHeight - 1));
             listPanel.PerformLayout();
             contentPanel.Invalidate(true);
+            OverlayDiagnostics.Record("expand-applied top=" + top + " height=" + height + " bounds=" + Bounds);
         }
 
         public void Collapse()
         {
             if (!expanded) return;
+            OverlayDiagnostics.Record("collapse-enter bounds=" + Bounds + " anchorTop=" + anchorTop);
             expanded = false;
             contentPanel.Visible = false;
             pillButton.Visible = true;
             ApplyCollapsedPlacement();
             Invalidate();
+            OverlayDiagnostics.Record("collapse-applied bounds=" + Bounds);
         }
 
         private int CalculateExpandedHeight()
@@ -683,10 +810,14 @@ namespace QuickPhrasesOverlay
         {
             if (string.IsNullOrEmpty(text)) return;
 
+            Stopwatch clock = Stopwatch.StartNew();
             IntPtr foreground = NativeMethods.GetForegroundWindow();
+            OverlayDiagnostics.Record("insert-enter fg=" + foreground.ToInt64() + " overlay=" + Handle.ToInt64() + " expanded=" + expanded);
             if (foreground == Handle && targetWindowBeforeExpand != IntPtr.Zero)
             {
-                NativeMethods.SetForegroundWindow(targetWindowBeforeExpand);
+                bool restored = NativeMethods.SetForegroundWindow(targetWindowBeforeExpand);
+                OverlayDiagnostics.Record("restore-foreground ok=" + restored + " target=" + targetWindowBeforeExpand.ToInt64() +
+                    " fg=" + NativeMethods.GetForegroundWindow().ToInt64());
             }
 
             ClipboardSnapshot previousClipboard = ClipboardSnapshot.Capture();
@@ -697,11 +828,22 @@ namespace QuickPhrasesOverlay
             }
             catch
             {
+                OverlayDiagnostics.Record("clipboard-set-failed");
                 return;
             }
+            OverlayDiagnostics.Record("clipboard-set ms=" + clock.ElapsedMilliseconds);
 
             if (expanded) Collapse();
-            if (!SuppressShortcutForTest) SendPasteShortcut();
+            if (!SuppressShortcutForTest)
+            {
+                IntPtr beforeSend = NativeMethods.GetForegroundWindow();
+                OverlayDiagnostics.Record("before-paste " + NativeMethods.ForegroundFocusInfo());
+                NativeMethods.SendPasteShortcut();
+                IntPtr afterSend = NativeMethods.GetForegroundWindow();
+                OverlayDiagnostics.Record("paste-shortcut fgBefore=" + beforeSend.ToInt64() + " fgAfter=" + afterSend.ToInt64() +
+                    " ms=" + clock.ElapsedMilliseconds);
+                OverlayDiagnostics.Record("after-paste " + NativeMethods.ForegroundFocusInfo());
+            }
 
             System.Windows.Forms.Timer restoreTimer = new System.Windows.Forms.Timer();
             restoreTimer.Interval = 500;
@@ -711,19 +853,9 @@ namespace QuickPhrasesOverlay
                 timer.Stop();
                 timer.Dispose();
                 previousClipboard.Restore();
+                OverlayDiagnostics.Record("restore-done ms=" + clock.ElapsedMilliseconds);
             };
             restoreTimer.Start();
-        }
-
-        private static void SendPasteShortcut()
-        {
-            NativeMethods.keybd_event(NativeMethods.VK_CONTROL, 0, 0, UIntPtr.Zero);
-            Thread.Sleep(15);
-            NativeMethods.keybd_event(NativeMethods.VK_V, 0, 0, UIntPtr.Zero);
-            Thread.Sleep(15);
-            NativeMethods.keybd_event(NativeMethods.VK_V, 0, NativeMethods.KEYEVENTF_KEYUP, UIntPtr.Zero);
-            Thread.Sleep(15);
-            NativeMethods.keybd_event(NativeMethods.VK_CONTROL, 0, NativeMethods.KEYEVENTF_KEYUP, UIntPtr.Zero);
         }
     }
 
@@ -901,6 +1033,8 @@ namespace QuickPhrasesOverlay
             using (Mutex mutex = new Mutex(true, "Local\\QuickPhrasesOverlaySingleInstance", out isOnlyInstance))
             {
                 if (!isOnlyInstance) return 0;
+                OverlayDiagnostics.Record("process-start home=" + PhrasePaths.StateRoot +
+                    " dshHome=" + Environment.GetEnvironmentVariable("DSH_HOME"));
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new OverlayForm());

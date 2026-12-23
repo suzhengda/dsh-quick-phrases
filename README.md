@@ -33,7 +33,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install-desktop-overlay.ps1
 
 脚本会编译出 `desktop\bin\QuickPhrasesOverlay.exe`，在「启动」文件夹创建 `QuickPhrasesOverlay.lnk`，然后启动悬浮窗。
 
-- 桌面上出现蓝色「短语」小条，总是置顶。按住标题区拖动可挪位置，位置记在 `~/.dsh/quick-phrases-overlay.txt`。
+- 桌面上出现蓝色「短语」小条，总是置顶。按住「短语」条拖动，或展开后按住标题/空白处拖动，都能挪位置。拖动时不会跑出屏幕，也不会掉到任务栏下面；松手后自动收到最近的左/右屏幕边并收起，位置记在 `~/.dsh/quick-phrases-overlay.txt`。
 - 点「短语」或按 `Ctrl+Alt+Q` 展开、收起。每次展开都重新读取 `~/.dsh/quick-phrases.json`。
 - 先让 Codex 窗口停在焦点上、光标在输入框里，再点悬浮窗里的短语：面板收起，原文进剪贴板并粘到输入框，0.5 秒后剪贴板恢复成原来的内容。悬浮窗不抢焦点。
 - 右键菜单可以「退出」。要重新打开，再运行 `desktop\bin\QuickPhrasesOverlay.exe` 或执行上面的安装脚本。
