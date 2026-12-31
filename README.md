@@ -18,9 +18,21 @@ DeepSeek Harness 的输入框插件：把反复要打的指令存成短语，点
 
 ## 安装
 
-在 DeepSeek Harness 里安装本地插件目录即可（插件管理里选择此目录，或让 agent 用 `plugin_manager` 的 `install_bundle` 指向本目录）。装好并加载完成后，输入框左侧会出现「短语」按钮。
+需要 DeepSeek Harness 0.3.0-rc.4 或更新版本（0.4.0-rc.1 也验证过），目前只在 Windows 上验证。
 
-插件用到 DSH 的 `webServer` 和 `slots` / `locale` 客户端服务，按 0.3.0-rc.4 的接口开发，在 Windows 上验证。
+1. 克隆仓库：
+
+```
+git clone https://github.com/suzhengda/dsh-quick-phrases.git
+```
+
+2. 在 DeepSeek Harness 里把这个目录作为本地插件安装：插件页的安装入口，或者让 agent 调 `plugin_manager` 的 `install_bundle`，`target` 填克隆下来的 `dsh-quick-phrases` 目录。桌面端的 profile 由应用自己管理，直接在应用里装。
+
+由命令行管理的 profile 也可以用 `dsh plugin --profile <name> add github:suzhengda/dsh-quick-phrases` 安装。
+
+装好并加载完成后，输入框左侧会出现「短语」按钮。更新时在插件目录里 `git pull`，再重启或重新启用插件。版本包在 [Releases](https://github.com/suzhengda/dsh-quick-phrases/releases)。
+
+插件用到 DSH 的 `webServer` 和 `slots` / `locale` 客户端服务。
 
 ## 在 Codex 里用：桌面悬浮窗
 
