@@ -165,7 +165,7 @@ namespace QuickPhrasesOverlay
     {
         public string id { get; set; }
         public string text { get; set; }
-        public string createdAt { get; set; }
+        public object createdAt { get; set; }
     }
 
     internal sealed class PhraseFileModel
@@ -203,6 +203,105 @@ namespace QuickPhrasesOverlay
                 // A half-written or missing file just means the list is empty for this paint.
             }
             return result;
+        }
+
+        public static bool Reorder(IList<string> orderedIds)
+        {
+            if (orderedIds == null) return false;
+            string file = PhrasePaths.PhraseFile;
+            string lockPath = file + ".lock";
+            string tempPath = null;
+            bool lockAcquired = false;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                DateTime started = DateTime.UtcNow;
+                while (!lockAcquired)
+                {
+                    try
+                    {
+                        using (FileStream lockStream = new FileStream(lockPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        {
+                            byte[] marker = Encoding.UTF8.GetBytes(Process.GetCurrentProcess().Id.ToString());
+                            lockStream.Write(marker, 0, marker.Length);
+                        }
+                        lockAcquired = true;
+                    }
+                    catch (IOException)
+                    {
+                        try
+                        {
+                            DateTime written = File.GetLastWriteTimeUtc(lockPath);
+                            if ((DateTime.UtcNow - written).TotalMilliseconds > 15000)
+                            {
+                                File.Delete(lockPath);
+                                continue;
+                            }
+                        }
+                        catch
+                        {
+                        }
+                        if ((DateTime.UtcNow - started).TotalMilliseconds > 3000) return false;
+                        Thread.Sleep(25);
+                    }
+                }
+
+                List<PhraseEntry> current = ReadPhrases();
+                Dictionary<string, PhraseEntry> byId = new Dictionary<string, PhraseEntry>();
+                foreach (PhraseEntry entry in current)
+                {
+                    if (!string.IsNullOrEmpty(entry.id) && !byId.ContainsKey(entry.id)) byId.Add(entry.id, entry);
+                }
+                List<PhraseEntry> ordered = new List<PhraseEntry>();
+                foreach (string id in orderedIds)
+                {
+                    PhraseEntry entry;
+                    if (id != null && byId.TryGetValue(id, out entry) && !ordered.Contains(entry)) ordered.Add(entry);
+                }
+                foreach (PhraseEntry entry in current)
+                {
+                    if (!ordered.Contains(entry)) ordered.Add(entry);
+                }
+
+                bool changed = ordered.Count != current.Count;
+                if (!changed)
+                {
+                    for (int index = 0; index < current.Count; index++)
+                    {
+                        if (!object.ReferenceEquals(current[index], ordered[index]))
+                        {
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+                if (!changed) return true;
+
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                serializer.MaxJsonLength = int.MaxValue;
+                string json = serializer.Serialize(new PhraseFileModel { version = 1, phrases = ordered });
+                tempPath = file + "." + Process.GetCurrentProcess().Id + "." + DateTime.UtcNow.Ticks + ".tmp";
+                File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+                if (File.Exists(file)) File.Replace(tempPath, file, null);
+                else File.Move(tempPath, file);
+                tempPath = null;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (tempPath != null)
+                {
+                    try { File.Delete(tempPath); } catch { }
+                }
+                if (lockAcquired)
+                {
+                    try { File.Delete(lockPath); } catch { }
+                }
+            }
         }
     }
 
@@ -271,8 +370,12 @@ namespace QuickPhrasesOverlay
         private const int PadY = 6;
         private readonly string phraseText;
         private bool hover;
+        private int dropMarker;
 
         public event EventHandler Activated;
+
+        public string PhraseId { get; set; }
+        public string PhraseText { get { return phraseText; } }
 
         public PhraseRow(string text)
         {
@@ -311,6 +414,14 @@ namespace QuickPhrasesOverlay
             Rectangle textRect = new Rectangle(PadX, PadY, Width - PadX * 2, Height - PadY * 2);
             TextRenderer.DrawText(e.Graphics, phraseText, Font, textRect, ForeColor,
                 TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            if (dropMarker != 0)
+            {
+                using (Pen marker = new Pen(Color.FromArgb(37, 99, 235), 2))
+                {
+                    int y = dropMarker == 1 ? 1 : Height - 1;
+                    e.Graphics.DrawLine(marker, 4, y, Width - 4, y);
+                }
+            }
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -327,14 +438,12 @@ namespace QuickPhrasesOverlay
             base.OnMouseLeave(e);
         }
 
-        protected override void OnMouseUp(MouseEventArgs e)
+        public void SetDropMarker(bool before, bool after)
         {
-            base.OnMouseUp(e);
-            if (e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location))
-            {
-                EventHandler handler = Activated;
-                if (handler != null) handler(this, EventArgs.Empty);
-            }
+            int next = before ? 1 : (after ? 2 : 0);
+            if (dropMarker == next) return;
+            dropMarker = next;
+            Invalidate();
         }
 
         public void TriggerForTest()
@@ -367,6 +476,11 @@ namespace QuickPhrasesOverlay
         private bool dragMoved;
         private Point dragReferenceScreen;
         private Point dragStartScreen;
+        private PhraseRow phraseDragRow;
+        private Point phraseDragStartScreen;
+        private bool phraseDragActive;
+        private PhraseRow phraseDropTargetRow;
+        private bool phraseDropAfter;
         private int anchorRight;
         private int anchorTop;
         private IntPtr targetWindowBeforeExpand = IntPtr.Zero;
@@ -397,6 +511,24 @@ namespace QuickPhrasesOverlay
                 }
                 return null;
             }
+        }
+
+        public PhraseRow RowForTest(int index)
+        {
+            int seen = 0;
+            foreach (Control control in listPanel.Controls)
+            {
+                PhraseRow row = control as PhraseRow;
+                if (row == null) continue;
+                if (seen == index) return row;
+                seen++;
+            }
+            return null;
+        }
+
+        public bool ReorderPhraseForTest(PhraseRow source, PhraseRow target, bool after)
+        {
+            return ApplyPhraseReorder(source, target, after);
         }
 
         public OverlayForm()
@@ -710,6 +842,129 @@ namespace QuickPhrasesOverlay
             SavePosition();
         }
 
+        private void OnPhraseRowMouseDown(object sender, MouseEventArgs e)
+        {
+            PhraseRow row = sender as PhraseRow;
+            if (row == null || e.Button != MouseButtons.Left) return;
+            phraseDragRow = row;
+            phraseDragStartScreen = Cursor.Position;
+            phraseDragActive = false;
+            phraseDropTargetRow = null;
+            phraseDropAfter = false;
+            row.Capture = true;
+            OverlayDiagnostics.Record("phrase-drag-down id=" + row.PhraseId + " cursor=" + Cursor.Position.X + "," + Cursor.Position.Y);
+        }
+
+        private void OnPhraseRowMouseMove(object sender, MouseEventArgs e)
+        {
+            PhraseRow row = sender as PhraseRow;
+            if (row == null || phraseDragRow != row) return;
+            if (!phraseDragActive)
+            {
+                Point current = Cursor.Position;
+                Size dragSize = SystemInformation.DragSize;
+                if (Math.Abs(current.X - phraseDragStartScreen.X) < dragSize.Width &&
+                    Math.Abs(current.Y - phraseDragStartScreen.Y) < dragSize.Height) return;
+                phraseDragActive = true;
+                OverlayDiagnostics.Record("phrase-drag-start cursor=" + current.X + "," + current.Y);
+            }
+            UpdatePhraseDropTarget();
+        }
+
+        private void OnPhraseRowMouseUp(object sender, MouseEventArgs e)
+        {
+            PhraseRow row = sender as PhraseRow;
+            if (row == null || e.Button != MouseButtons.Left) return;
+            row.Capture = false;
+            PhraseRow source = phraseDragRow;
+            PhraseRow target = phraseDropTargetRow;
+            bool after = phraseDropAfter;
+            bool wasDragging = phraseDragActive;
+            OverlayDiagnostics.Record("phrase-drag-up active=" + wasDragging + " target=" +
+                (target == null ? "(none)" : target.PhraseId) + " after=" + after + " clickInside=" + row.ClientRectangle.Contains(e.Location));
+            ClearPhraseDragState();
+            if (wasDragging)
+            {
+                if (source != null && target != null && source != target) ApplyPhraseReorder(source, target, after);
+                return;
+            }
+            if (row.ClientRectangle.Contains(e.Location)) row.TriggerForTest();
+        }
+
+        private void ClearPhraseDragState()
+        {
+            if (phraseDropTargetRow != null) phraseDropTargetRow.SetDropMarker(false, false);
+            phraseDropTargetRow = null;
+            phraseDropAfter = false;
+            phraseDragRow = null;
+            phraseDragActive = false;
+            phraseDragStartScreen = Point.Empty;
+        }
+
+        private void UpdatePhraseDropTarget()
+        {
+            PhraseRow previousTarget = phraseDropTargetRow;
+            bool previousAfter = phraseDropAfter;
+            phraseDropTargetRow = null;
+            phraseDropAfter = false;
+            Point screenPoint = Cursor.Position;
+            Point localPoint = listPanel.PointToClient(screenPoint);
+            if (listPanel.ClientRectangle.Contains(localPoint))
+            {
+                foreach (Control control in listPanel.Controls)
+                {
+                    PhraseRow candidate = control as PhraseRow;
+                    if (candidate == null) continue;
+                    Rectangle screenBounds = candidate.RectangleToScreen(candidate.ClientRectangle);
+                    if (screenPoint.Y < screenBounds.Top + screenBounds.Height / 2)
+                    {
+                        phraseDropTargetRow = candidate;
+                        phraseDropAfter = false;
+                        break;
+                    }
+                    phraseDropTargetRow = candidate;
+                    phraseDropAfter = true;
+                }
+            }
+            if (previousTarget != null && (previousTarget != phraseDropTargetRow || previousAfter != phraseDropAfter))
+            {
+                previousTarget.SetDropMarker(false, false);
+            }
+            if (phraseDropTargetRow != null) phraseDropTargetRow.SetDropMarker(!phraseDropAfter, phraseDropAfter);
+            OverlayDiagnostics.Record("phrase-drop-target id=" + (phraseDropTargetRow == null ? "(none)" : phraseDropTargetRow.PhraseId) +
+                " after=" + phraseDropAfter + " cursor=" + screenPoint.X + "," + screenPoint.Y);
+        }
+
+        private bool ApplyPhraseReorder(PhraseRow source, PhraseRow target, bool after)
+        {
+            if (source == null || target == null || source == target) return false;
+            List<PhraseRow> rows = new List<PhraseRow>();
+            foreach (Control control in listPanel.Controls)
+            {
+                PhraseRow candidate = control as PhraseRow;
+                if (candidate != null) rows.Add(candidate);
+            }
+            if (!rows.Contains(source) || !rows.Contains(target)) return false;
+            rows.Remove(source);
+            int targetIndex = rows.IndexOf(target);
+            if (targetIndex < 0) return false;
+            rows.Insert(targetIndex + (after ? 1 : 0), source);
+            List<string> ids = new List<string>();
+            foreach (PhraseRow row in rows)
+            {
+                if (string.IsNullOrEmpty(row.PhraseId)) return false;
+                ids.Add(row.PhraseId);
+            }
+            if (!PhraseLibrary.Reorder(ids))
+            {
+                OverlayDiagnostics.Record("phrase-reorder-save-failed");
+                return false;
+            }
+            FillList(PhraseLibrary.ReadPhrases());
+            OverlayDiagnostics.Record("phrase-reorder-saved source=" + source.PhraseId + " target=" + target.PhraseId + " after=" + after);
+            return true;
+        }
+
         public void Expand()
         {
             if (expanded) return;
@@ -797,9 +1052,13 @@ namespace QuickPhrasesOverlay
                 {
                     string phraseText = entry.text;
                     PhraseRow row = new PhraseRow(phraseText);
+                    row.PhraseId = entry.id;
                     row.Width = ListRowWidth;
                     row.Height = row.GetRequiredHeight(ListRowWidth);
                     row.Activated += delegate { InsertPhrase(phraseText); };
+                    row.MouseDown += OnPhraseRowMouseDown;
+                    row.MouseMove += OnPhraseRowMouseMove;
+                    row.MouseUp += OnPhraseRowMouseUp;
                     listPanel.Controls.Add(row);
                 }
             }
@@ -891,7 +1150,12 @@ namespace QuickPhrasesOverlay
                 Directory.CreateDirectory(tempRoot);
                 Environment.SetEnvironmentVariable("DSH_HOME", tempRoot);
                 string phrase = "测试短语：QUICK_PHRASE_OVERLAY_OK";
-                string json = "{\"version\":1,\"phrases\":[{\"id\":\"test-1\",\"text\":\"" + phrase + "\",\"createdAt\":\"2026-12-22T00:00:00.000Z\"}]}";
+                string phraseSecond = "第二条短语";
+                string phraseThird = "第三条短语";
+                string json = "{\"version\":1,\"phrases\":[" +
+                    "{\"id\":\"test-1\",\"text\":\"" + phrase + "\",\"createdAt\":1766400000000}," +
+                    "{\"id\":\"test-2\",\"text\":\"" + phraseSecond + "\",\"createdAt\":1766400000001}," +
+                    "{\"id\":\"test-3\",\"text\":\"" + phraseThird + "\",\"createdAt\":1766400000002}]}";
                 File.WriteAllText(Path.Combine(tempRoot, "quick-phrases.json"), json, new UTF8Encoding(false));
 
                 try { originalClipboard = ClipboardSnapshot.Capture(); } catch { originalClipboard = null; }
@@ -932,6 +1196,24 @@ namespace QuickPhrasesOverlay
                 IntPtr foregroundAfterExpand = NativeMethods.GetForegroundWindow();
                 lines.Add("info: afterExpandForeground=" + foregroundAfterExpand.ToInt64());
                 check("展开后前台窗口未变成悬浮窗", foregroundAfterExpand != overlay.Handle);
+
+                bool reorderReady = overlay.RowForTest(0) != null && overlay.RowForTest(1) != null && overlay.RowForTest(2) != null;
+                check("展开后能看到三条短语条目", reorderReady);
+                if (reorderReady)
+                {
+                    bool movedToEnd = overlay.ReorderPhraseForTest(overlay.RowForTest(0), overlay.RowForTest(2), true);
+                    List<PhraseEntry> afterMove = PhraseLibrary.ReadPhrases();
+                    check("拖到末尾后顺序写回短语库", movedToEnd && afterMove.Count == 3 &&
+                        afterMove[0].text == phraseSecond && afterMove[1].text == phraseThird && afterMove[2].text == phrase);
+                    check("拖动排序后界面顺序同步", overlay.RowForTest(0) != null && overlay.RowForTest(0).PhraseText == phraseSecond);
+                    string rawAfterMove = File.ReadAllText(Path.Combine(tempRoot, "quick-phrases.json"), new UTF8Encoding(false));
+                    check("拖动排序保留原始时间字段", rawAfterMove.Contains("\"createdAt\":1766400000000") &&
+                        rawAfterMove.Contains("\"createdAt\":1766400000002"));
+                    bool movedBack = overlay.ReorderPhraseForTest(overlay.RowForTest(2), overlay.RowForTest(0), false);
+                    List<PhraseEntry> restoredOrder = PhraseLibrary.ReadPhrases();
+                    check("拖回首位后顺序恢复", movedBack && restoredOrder.Count == 3 && restoredOrder[0].text == phrase &&
+                        restoredOrder[2].text == phraseThird && overlay.RowForTest(0) != null && overlay.RowForTest(0).PhraseText == phrase);
+                }
 
                 PhraseRow row = overlay.FirstRowForTest;
                 check("展开后能看到短语条目", row != null);

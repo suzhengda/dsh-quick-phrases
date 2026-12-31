@@ -328,6 +328,12 @@ export function apply(ctx) {
     sendJson(res, 200, { phrases: next });
   });
 
+  registerJsonRoute(ctx, 'POST', '/quick-phrases/phrases/reorder', async (req, res) => {
+    const body = await readJsonObjectBody(req);
+    const next = await phrases.reorder(body.ids);
+    sendJson(res, 200, { phrases: next });
+  });
+
   ctx.effect(() => {
     const timer = setTimeout(() => suggestions.warm(), 5000);
     return () => clearTimeout(timer);

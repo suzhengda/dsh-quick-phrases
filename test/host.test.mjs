@@ -115,6 +115,49 @@ function check(name, actual, expected) {
   console.log('run1 home:', home);
 }
 
+// ---------- Run 1b: reorder ----------
+{
+  const home = mkdtempSync(path.join(tmpdir(), 'qp-home-'));
+  process.env.DSH_HOME = home;
+  const { ctx, routes, clear } = makeCtx();
+  plugin.apply(ctx);
+  await withServer(routes, () => ({ principal: { kind: 'owner' } }), async (base) => {
+    const post = (route, body) => fetch(`${base}${route}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    let res = await post('/quick-phrases/phrases', { text: '第一条' });
+    const first = (await res.json()).phrases[0];
+    res = await post('/quick-phrases/phrases', { text: '第二条' });
+    const second = (await res.json()).phrases[0];
+    res = await post('/quick-phrases/phrases', { text: '第三条' });
+    const third = (await res.json()).phrases[0];
+    check('reorder setup order', [third.text, second.text, first.text], ['第三条', '第二条', '第一条']);
+
+    res = await post('/quick-phrases/phrases/reorder', { ids: [second.id, first.id, third.id] });
+    const reordered = await res.json();
+    check('POST reorder', [res.status, reordered.phrases.map((phrase) => phrase.text)], [200, ['第二条', '第一条', '第三条']]);
+    check('reorder preserves entry fields', reordered.phrases[0], second);
+    const stored = JSON.parse(readFileSync(path.join(home, 'quick-phrases.json'), 'utf8'));
+    check('reorder stored file', stored.phrases.map((phrase) => phrase.id), [second.id, first.id, third.id]);
+
+    res = await post('/quick-phrases/phrases/reorder', { ids: [first.id, first.id, 'missing'] });
+    const partial = await res.json();
+    check('reorder partial ids', partial.phrases.map((phrase) => phrase.text), ['第一条', '第二条', '第三条']);
+
+    res = await post('/quick-phrases/phrases/reorder', { ids: [1] });
+    check('reorder rejects non-string id', res.status, 400);
+    res = await post('/quick-phrases/phrases/reorder', { ids: 'not-an-array' });
+    check('reorder rejects non-array', res.status, 400);
+
+    res = await fetch(`${base}/quick-phrases/phrases/reorder`);
+    check('reorder rejects GET', res.status, 405);
+    res = await fetch(`${base}/quick-phrases/state`);
+    check('state order after reorder', (await res.json()).phrases.map((phrase) => phrase.id), [first.id, second.id, third.id]);
+  });
+  clear();
+  console.log('run1b home:', home);
+}
+
 // ---------- Run 2: suggestion mining ----------
 {
   const home = mkdtempSync(path.join(tmpdir(), 'qp-home-'));

@@ -9,6 +9,7 @@ window.__ModuleLoader__.load({
     const SUGGESTIONS_ROUTE = '/quick-phrases/suggestions';
     const PHRASES_ROUTE = '/quick-phrases/phrases';
     const DELETE_ROUTE = '/quick-phrases/phrases/delete';
+    const REORDER_ROUTE = '/quick-phrases/phrases/reorder';
     const MAX_PHRASE_LENGTH = 2000;
 
     const MESSAGES = {
@@ -35,6 +36,7 @@ window.__ModuleLoader__.load({
         loadFailed: '读取失败',
         saveFailed: '保存失败',
         deleteFailed: '删除失败',
+        reorderFailed: '排序保存失败',
         tooLong: '短语太长（最多 2000 字）',
       },
       en: {
@@ -60,6 +62,7 @@ window.__ModuleLoader__.load({
         loadFailed: 'Could not load phrases',
         saveFailed: 'Could not save',
         deleteFailed: 'Could not delete',
+        reorderFailed: 'Could not save the new order',
         tooLong: 'That phrase is too long (2000 characters max)',
       },
     };
@@ -241,6 +244,34 @@ window.__ModuleLoader__.load({
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
+.dsh-qp-grip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 28px;
+  margin-left: 2px;
+  color: var(--dsw-alias-label-secondary);
+  opacity: 0.55;
+  cursor: grab;
+  user-select: none;
+}
+.dsh-qp-grip:hover {
+  opacity: 1;
+}
+.dsh-qp-grip:active {
+  cursor: grabbing;
+}
+.dsh-qp-grip svg {
+  pointer-events: none;
+}
+.dsh-qp-phrase-row.is-drop-before {
+  box-shadow: inset 0 2px 0 var(--dsw-alias-brand-primary);
+}
+.dsh-qp-phrase-row.is-drop-after {
+  box-shadow: inset 0 -2px 0 var(--dsw-alias-brand-primary);
+}
 .dsh-qp-icon-button,
 .dsh-qp-add-button {
   flex: none;
@@ -342,6 +373,22 @@ window.__ModuleLoader__.load({
       h('path', { d: 'M8 3.5v9M3.5 8h9' }));
     }
 
+    function GripIcon() {
+      const dots = [];
+      for (const cy of [3.5, 7, 10.5]) {
+        for (const cx of [3, 6.5]) {
+          dots.push(h('circle', { key: `${cx}-${cy}`, cx, cy, r: 1.15 }));
+        }
+      }
+      return h('svg', {
+        width: 12,
+        height: 14,
+        viewBox: '0 0 10 14',
+        fill: 'currentColor',
+        'aria-hidden': true,
+      }, dots);
+    }
+
     function apply(ctx) {
       const t = ctx.locale.bind('quickPhrases');
       const localeStore = {
@@ -368,6 +415,9 @@ window.__ModuleLoader__.load({
         const [confirmingId, setConfirmingId] = useState(null);
         const [notice, setNotice] = useState(null);
         const [newPhrase, setNewPhrase] = useState('');
+        const [dropHint, setDropHint] = useState(null);
+        const draggingIdRef = useRef(null);
+        const dropTargetRef = useRef(null);
 
         useSyncExternalStore(localeStore.subscribe, localeStore.getSnapshot);
 
@@ -461,6 +511,7 @@ window.__ModuleLoader__.load({
           if (open) {
             setOpen(false);
             setConfirmingId(null);
+            resetDrag();
             return;
           }
           const trigger = triggerRef.current;
@@ -537,6 +588,81 @@ window.__ModuleLoader__.load({
           } finally {
             setBusy(false);
           }
+        }
+
+        async function persistPhraseOrder(ids) {
+          if (busy) return;
+          setBusy(true);
+          try {
+            const data = await fetchJson(REORDER_ROUTE, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ ids }),
+            });
+            revisionRef.current += 1;
+            setPhrases(Array.isArray(data?.phrases) ? data.phrases : []);
+          } catch {
+            flash(t('reorderFailed'), 'error');
+          } finally {
+            setBusy(false);
+          }
+        }
+
+        function resetDrag() {
+          draggingIdRef.current = null;
+          dropTargetRef.current = null;
+          setDropHint(null);
+        }
+
+        function handleDragStart(event, phraseId) {
+          if (busy) {
+            event.preventDefault();
+            return;
+          }
+          draggingIdRef.current = phraseId;
+          dropTargetRef.current = null;
+          setDropHint(null);
+          if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', phraseId);
+            const row = event.currentTarget && event.currentTarget.parentElement;
+            if (row && typeof event.dataTransfer.setDragImage === 'function') {
+              event.dataTransfer.setDragImage(row, 16, 16);
+            }
+          }
+        }
+
+        function handleDragOver(event, phraseId) {
+          if (!draggingIdRef.current || draggingIdRef.current === phraseId || busy) return;
+          event.preventDefault();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+          const rect = event.currentTarget && typeof event.currentTarget.getBoundingClientRect === 'function'
+            ? event.currentTarget.getBoundingClientRect()
+            : null;
+          const after = Boolean(rect) && event.clientY > rect.top + rect.height / 2;
+          const previous = dropTargetRef.current;
+          if (!previous || previous.id !== phraseId || previous.after !== after) {
+            const next = { id: phraseId, after };
+            dropTargetRef.current = next;
+            setDropHint(next);
+          }
+        }
+
+        function handleDrop(event, phraseId) {
+          event.preventDefault();
+          const draggedId = draggingIdRef.current;
+          const target = dropTargetRef.current || { id: phraseId, after: false };
+          resetDrag();
+          if (!draggedId || busy || draggedId === target.id) return;
+          const dragged = phrases.find((phrase) => phrase.id === draggedId);
+          if (!dragged) return;
+          const rest = phrases.filter((phrase) => phrase.id !== draggedId);
+          const targetIndex = rest.findIndex((phrase) => phrase.id === target.id);
+          if (targetIndex < 0) return;
+          const insertIndex = targetIndex + (target.after ? 1 : 0);
+          const next = [...rest.slice(0, insertIndex), dragged, ...rest.slice(insertIndex)];
+          if (next.every((phrase, index) => phrase.id === phrases[index].id)) return;
+          void persistPhraseOrder(next.map((phrase) => phrase.id));
         }
 
         function insertPhrase(text) {
@@ -635,39 +761,54 @@ window.__ModuleLoader__.load({
                   ? h('div', { className: 'dsh-qp-section' }, t('savedSection'))
                   : null,
                 phrases.length > 0
-                  ? h('ul', { className: 'dsh-qp-list' }, phrases.map((phrase) => h('li', {
-                    key: phrase.id,
-                    className: 'dsh-qp-row',
-                  },
-                  h('button', {
-                    type: 'button',
-                    className: 'dsh-qp-phrase',
-                    onMouseDown: preventBlur,
-                    onClick: () => insertPhrase(phrase.text),
-                  }, h('span', { className: 'dsh-qp-phrase-text' }, phrase.text)),
-                  (() => {
-                    const confirming = confirmingId === phrase.id;
-                    return h('button', {
+                  ? h('ul', { className: 'dsh-qp-list' }, phrases.map((phrase) => {
+                    const dropClass = dropHint && dropHint.id === phrase.id
+                      ? (dropHint.after ? ' is-drop-after' : ' is-drop-before')
+                      : '';
+                    return h('li', {
+                      key: phrase.id,
+                      className: `dsh-qp-row dsh-qp-phrase-row${dropClass}`,
+                      'data-phrase-id': phrase.id,
+                      onDragOver: (event) => handleDragOver(event, phrase.id),
+                      onDrop: (event) => handleDrop(event, phrase.id),
+                    },
+                    h('span', {
+                      className: 'dsh-qp-grip',
+                      draggable: !busy,
+                      'aria-hidden': 'true',
+                      onDragStart: (event) => handleDragStart(event, phrase.id),
+                      onDragEnd: resetDrag,
+                    }, h(GripIcon)),
+                    h('button', {
                       type: 'button',
-                      className: confirming
-                        ? 'dsh-qp-icon-button is-confirming'
-                        : 'dsh-qp-icon-button',
-                      'aria-label': confirming
-                        ? t('confirmRemove')
-                        : `${t('remove')}: ${ariaText(phrase.text)}`,
-                      disabled: busy,
+                      className: 'dsh-qp-phrase',
                       onMouseDown: preventBlur,
-                      onBlur: () => { if (confirming) setConfirmingId(null); },
-                      onClick: () => {
-                        if (!confirming) {
-                          setConfirmingId(phrase.id);
-                          return;
-                        }
-                        setConfirmingId(null);
-                        void deletePhrase(phrase.id);
-                      },
-                    }, confirming ? t('confirmRemoveShort') : '×');
-                  })())))
+                      onClick: () => insertPhrase(phrase.text),
+                    }, h('span', { className: 'dsh-qp-phrase-text' }, phrase.text)),
+                    (() => {
+                      const confirming = confirmingId === phrase.id;
+                      return h('button', {
+                        type: 'button',
+                        className: confirming
+                          ? 'dsh-qp-icon-button is-confirming'
+                          : 'dsh-qp-icon-button',
+                        'aria-label': confirming
+                          ? t('confirmRemove')
+                          : `${t('remove')}: ${ariaText(phrase.text)}`,
+                        disabled: busy,
+                        onMouseDown: preventBlur,
+                        onBlur: () => { if (confirming) setConfirmingId(null); },
+                        onClick: () => {
+                          if (!confirming) {
+                            setConfirmingId(phrase.id);
+                            return;
+                          }
+                          setConfirmingId(null);
+                          void deletePhrase(phrase.id);
+                        },
+                      }, confirming ? t('confirmRemoveShort') : '×');
+                    })());
+                  }))
                   : null,
                 loadingSuggestions ? h('div', { className: 'dsh-qp-muted' }, t('mining')) : null,
                 visibleSuggestions.length > 0

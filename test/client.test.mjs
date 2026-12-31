@@ -341,6 +341,71 @@ confirmBtn.props.onClick();
 await waitFor(() => !savedTexts().includes('保存这句：把改动提交并推上去'));
 check('deleted from disk', !savedTexts().includes('保存这句：把改动提交并推上去'));
 
+await pump(20);
+check('drag handles for saved phrases', byClass('dsh-qp-grip').length === 2 && byClass('dsh-qp-phrase-row').length === 2);
+check('drag handles enabled while idle', byClass('dsh-qp-grip').every((grip) => grip.props.draggable === true));
+const customRow = byClass('dsh-qp-phrase-row').find((row) => textOf(row).includes('自己手写的新短语'));
+const suggestionRow = byClass('dsh-qp-phrase-row').find((row) => textOf(row).includes('改完提交并合并 test 分支'));
+const customGrip = customRow.children.find((node) => String(node.className).split(/\s+/).includes('dsh-qp-grip'));
+const dragData = {
+  effectAllowed: '',
+  dropEffect: '',
+  value: '',
+  setData(type, value) { this.value = value; },
+  setDragImage() {},
+};
+customGrip.props.onDragStart({
+  dataTransfer: dragData,
+  currentTarget: { parentElement: customRow },
+  preventDefault() {},
+});
+check('drag start sets move effect and data', dragData.effectAllowed === 'move' && dragData.value === customRow.props['data-phrase-id']);
+let dragOverPrevented = false;
+suggestionRow.props.onDragOver({
+  dataTransfer: dragData,
+  clientY: 10,
+  currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 100 }) },
+  preventDefault() { dragOverPrevented = true; },
+});
+renderOnce();
+const hintedRow = byClass('dsh-qp-phrase-row').find((row) => textOf(row).includes('改完提交并合并 test 分支'));
+check('dragover marks drop position', dragOverPrevented && hintedRow.className.includes('is-drop-before'));
+suggestionRow.props.onDrop({ dataTransfer: dragData, preventDefault() {} });
+await waitFor(() => savedTexts()[0] === '自己手写的新短语');
+check('drag before target persists order', JSON.stringify(savedTexts()) === JSON.stringify(['自己手写的新短语', '改完提交并合并 test 分支']));
+await pump(20);
+check('panel shows reordered phrases', textOf(byClass('dsh-qp-phrase-row')[0]).includes('自己手写的新短语'));
+
+const dragDataBack = {
+  effectAllowed: '',
+  dropEffect: '',
+  value: '',
+  setData(type, value) { this.value = value; },
+  setDragImage() {},
+};
+const rowsAfterFirstDrag = byClass('dsh-qp-phrase-row');
+const firstRow = rowsAfterFirstDrag[0];
+const secondRow = rowsAfterFirstDrag[1];
+const firstGrip = firstRow.children.find((node) => String(node.className).split(/\s+/).includes('dsh-qp-grip'));
+firstGrip.props.onDragStart({
+  dataTransfer: dragDataBack,
+  currentTarget: { parentElement: firstRow },
+  preventDefault() {},
+});
+secondRow.props.onDragOver({
+  dataTransfer: dragDataBack,
+  clientY: 90,
+  currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 100 }) },
+  preventDefault() {},
+});
+renderOnce();
+check('dragover after midpoint marks after', byClass('dsh-qp-phrase-row')[1].className.includes('is-drop-after'));
+secondRow.props.onDrop({ dataTransfer: dragDataBack, preventDefault() {} });
+await waitFor(() => savedTexts()[0] === '改完提交并合并 test 分支');
+check('drag after target persists order', JSON.stringify(savedTexts()) === JSON.stringify(['改完提交并合并 test 分支', '自己手写的新短语']));
+await pump(20);
+check('drop hint cleared after drop', byClass('dsh-qp-phrase-row').every((row) => !row.className.includes('is-drop-')));
+
 for (const fn of [...(docListeners.get('keydown') || [])]) fn({ key: 'Escape' });
 await pump(30);
 check('Escape closes panel', byClass('dsh-qp-panel').length === 0);

@@ -10,6 +10,7 @@ DeepSeek Harness 的输入框插件：把反复要打的指令存成短语，点
 - 「存为短语」把当前输入内容存下来：去掉首尾空白，空内容不能存，最长 2000 字。
 - 面板里的「新短语」输入框可以直接打一条短语，「添加」就存进来。
 - 「我的短语」点一下填进输入框（替换当前选中的位置）；右侧 × 删除，再点一次确认。
+- 按住「我的短语」左侧的手柄上下拖，松开后新顺序就存下来；DSH 面板和桌面悬浮窗共用这一顺序。
 - 「常用说法」从最近 30 天的会话（最多读取 150 个最近会话，不含子 agent 的会话）里，挑出你发过 2 次以上的短指令（6–120 字），最多 8 条。点 ＋ 保存成正式短语。
 - 中英文界面，跟随 DSH 的明暗主题。
 
@@ -36,6 +37,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install-desktop-overlay.ps1
 - 桌面上出现蓝色「短语」小条，总是置顶。按住「短语」条拖动，或展开后按住标题/空白处拖动，都能挪位置。拖动时不会跑出屏幕，也不会掉到任务栏下面；松手后自动收到最近的左/右屏幕边并收起，位置记在 `~/.dsh/quick-phrases-overlay.txt`。
 - 点「短语」或按 `Ctrl+Alt+Q` 展开、收起。每次展开都重新读取 `~/.dsh/quick-phrases.json`。
 - 先让 Codex 窗口停在焦点上、光标在输入框里，再点悬浮窗里的短语：面板收起，原文进剪贴板并粘到输入框，0.5 秒后剪贴板恢复成原来的内容。悬浮窗不抢焦点。
+- 展开后按住一条短语上下拖可以调整顺序，拖到某条的下半部分就放到它后面；轻点仍然是填入。松手后新顺序写回同一个短语库，DSH 面板下次打开也会按这个顺序显示。
 - 右键菜单可以「退出」。要重新打开，再运行 `desktop\bin\QuickPhrasesOverlay.exe` 或执行上面的安装脚本。
 - 悬浮窗只负责使用短语；新增、删除仍然在 DSH 面板里做，或者用下面的命令行。
 
@@ -72,7 +74,7 @@ node test/client.test.mjs
 node test/cli.test.mjs
 ```
 
-`test/host.test.mjs` 起一个本地 HTTP 服务驱动 Host 路由，覆盖保存、删除、去重、鉴权、错误处理和建议挖掘。`test/client.test.mjs` 用一套无 DOM 的迷你 React 运行时驱动真实的 `client.js`，覆盖按钮、面板、填入、保存、删除、Escape 关闭和语言切换。`test/cli.test.mjs` 覆盖命令行的增加、删除，以及 DSH Host 和命令行两个进程互相读到对方的修改（含并发写入）。它们都需要 Node 22+（`zlib.zstdDecompressSync`）。
+`test/host.test.mjs` 起一个本地 HTTP 服务驱动 Host 路由，覆盖保存、删除、排序、去重、鉴权、错误处理和建议挖掘。`test/client.test.mjs` 用一套无 DOM 的迷你 React 运行时驱动真实的 `client.js`，覆盖按钮、面板、填入、保存、删除、拖拽排序、Escape 关闭和语言切换。`test/cli.test.mjs` 覆盖命令行的增加、删除，以及 DSH Host 和命令行两个进程互相读到对方的修改（含并发写入）。它们都需要 Node 22+（`zlib.zstdDecompressSync`）。
 
 ## 已知限制
 
